@@ -3,7 +3,7 @@ import { outbox } from "./queue.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.45.1";
+const VERSION = "1.46.0";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -1899,8 +1899,22 @@ async function renderArrivals() {
       <div class="fhead"><b class="mono">${esc(w.file_number || w.pix_number)}</b><span class="fveh">${esc(w.title || "")}</span></div>
       <div class="fline muted">${w.keeper ? "🏠 Our yard (we were the keeper)" : "📍 " + esc(w.location || "other yard")}${w.won_on ? " · won " + esc(w.won_on) : ""}</div>
       <label class="fline arrtick"><input type="checkbox" data-pix="${esc(w.pix_number)}" ${w.show ? "checked" : ""}> <b>Show on website</b></label>
+      <div class="fline arrweb" data-web="${esc(w.pix_number)}"><select data-k="wl"><option value="for_parts" ${w.web_listing !== "rebuilder" ? "selected" : ""}>For parts</option><option value="rebuilder" ${w.web_listing === "rebuilder" ? "selected" : ""}>Rebuilder</option></select><span class="rb" ${w.web_listing === "rebuilder" ? "" : "hidden"}><label><input type="checkbox" data-k="ws" ${w.web_sold ? "checked" : ""}> Sold</label> <input data-k="wp" maxlength="60" placeholder="Price (e.g. Call for price)" value="${esc(w.web_price || "")}"></span></div>
       <div data-card="${esc(w.pix_number)}">${w.show && w.card ? arrivalCardHtml(w.card, w.publish_note === "live") : ""}</div>
     </article>`).join("");
+    $$("#arrList [data-web]").forEach((box) => {                 // For parts / Rebuilder (+ sold, price) → website_cars
+      const pix = box.dataset.web, sel = box.querySelector("[data-k=wl]"), rb = box.querySelector(".rb"), ws = box.querySelector("[data-k=ws]"), wp = box.querySelector("[data-k=wp]");
+      const save = async () => {
+        rb.hidden = sel.value !== "rebuilder";
+        try {
+          const j = await arrivalsCall({ action: "webset", pix, listing: sel.value, sold: ws.checked, price: wp.value });
+          const w = rows.find((x) => x.pix_number === pix);
+          if (w) { w.web_listing = j.listing; w.web_sold = j.sold; w.web_price = j.price; }
+          toast("Saved ✓", "ok");
+        } catch (e) { toast(e.message, "err"); }
+      };
+      sel.onchange = save; ws.onchange = save; wp.onchange = save;
+    });
     $$("#arrList [data-pix]").forEach((cb) => (cb.onchange = async () => {
       const pix = cb.dataset.pix, show = cb.checked, box = $(`[data-card="${pix}"]`);
       cb.disabled = true;
