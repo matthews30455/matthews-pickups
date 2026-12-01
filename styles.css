@@ -494,3 +494,9 @@ body { background: var(--bg); }
 .chqform .field:first-child { grid-column: 1 / -1; }
 .chqnotes { white-space: pre-wrap; font: inherit; margin: 6px 0 0; }
 .chq.chqdone { opacity: .75; }
+
+/* Won cars: For parts / Rebuilder */
+.arrweb { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.arrweb select, .arrweb input[data-k="wp"] { padding: 6px 8px; border: 1px solid #d6dbe4; border-radius: 8px; font: inherit; }
+.arrweb .rb { display: inline-flex; gap: 8px; align-items: center; }
+.arrweb .rb[hidden] { display: none; }
