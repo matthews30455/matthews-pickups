@@ -3,7 +3,7 @@ import { outbox } from "./queue.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.46.1";
+const VERSION = "1.46.2";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -2318,7 +2318,7 @@ function fileCard(f) {
 }
 // amount warning from the Progi auto-submit (paid / invoice ≠ what Progi approved) → owner can send anyway
 function isAmtWarn(p) {
-  return isOwner() && !!p?.progi_note && p.progi_status !== "submitted" && /^⚠ (Amount differs|VIN differs|Paid \$[\d.,]+ but Progi approved|Invoice total )/.test(p.progi_note);
+  return isOwner() && !!p?.progi_note && p.progi_status !== "submitted" && /^⚠ /.test(p.progi_note);
 }
 async function sendAnyway(p) {
   if (!confirm(`${p.progi_note}\n\nThis does not match Progi.\nSend it to Progi anyway (with the amount we paid)?`)) return false;
