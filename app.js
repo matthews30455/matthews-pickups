@@ -3,7 +3,7 @@ import { outbox } from "./queue.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.46.0";
+const VERSION = "1.46.1";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -1872,7 +1872,7 @@ function arrivalCardHtml(c, live) {
 async function renderArrivals() {
   shell(`${dashTabsHtml()}
     <div class="board">
-      <div class="syncbar"><div class="syncinfo">Cars you won on Progi's bid site (last 3 months). Tick <b>Show on website</b> — the card fills itself.</div>
+      <div class="syncbar"><div class="syncinfo">Cars you won on Progi's bid site — period <select id="arrMonths" class="arrmonths">${(() => { const m = +(localStorage.getItem("mp-bidmonths") || 3); return [3, 6, 12, 24].map((n) => `<option value="${n}" ${n === m ? "selected" : ""}>${n < 12 ? n + " months" : n === 12 ? "1 year" : n / 12 + " years"}</option>`).join(""); })()}</select>. Tick <b>Show on website</b> — the card fills itself.</div>
         <button class="btn primary sm" id="arrSync">🔄 Update from Progi bids</button><button class="btn ghost sm" id="arrRefresh">↻ Refresh</button></div>
       <div id="arrMsg"></div>
       <div id="arrList" class="stack"><div class="muted">Loading…</div></div>
@@ -1881,7 +1881,7 @@ async function renderArrivals() {
   const msg = (html) => { $("#arrMsg").innerHTML = html; };
   const connectHelp = async (why) => {
     const { data: code } = await sb.rpc("progi_connect_code");
-    const bm = `javascript:(async()=>{try{if(!/progi\\.com\\/progipix\\/recycler\\/bid/.test(location.href)){alert('Open the Progi bid site and sign in first, then press this bookmark.');return}const B='/progipix/recycler/bid/',P=new DOMParser();const L=P.parseFromString(await(await fetch(B+'?action=vehachetes&navl1=opt_myveh&navl2=opt_won&sortorder=DESC&nbr_months=3')).text(),'text/html');const rows=[...L.querySelectorAll('tr[id^=detail_container_]')];if(!rows.length){alert('No won vehicles found - are you signed in to the bid site?');return}const cars=[];for(const r of rows){const pix=r.id.replace('detail_container_','');const ch=[...r.querySelectorAll('.chip')];if(!ch.some(c=>c.textContent.trim()==='Won'&&!c.classList.contains('hide')))continue;const kp=ch.some(c=>/keeper/i.test(c.textContent)&&!c.classList.contains('hide'));const t=r.textContent.replace(/\\s+/g,' ');const ttl=([...r.querySelectorAll('a')].find(a=>/ajaxShowBidBox/.test(a.getAttribute('href')||''))||{}).textContent||'';const d=P.parseFromString(await(await fetch(B,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'action=fiche&nopp='+pix})).text(),'text/html');const ct=(d.querySelector('#content')||d.body).textContent.replace(/\\s+/g,' ');const i=ct.indexOf('Transmission ');cars.push({pix,title:ttl.trim(),keeper:kp,file:(t.match(/ProgiPix:\\s*([A-Z0-9]{2}-[A-Z0-9]+)/)||[])[1]||'',loc:(t.match(/Location\\s+(.+?,\\s*[A-Z]{2})\\b/)||[])[1]||'',ends:(t.match(/Ends on:\\s*(.+?)\\s+(Quick bid|Bid:)/)||[])[1]||'',spec:(i<0?'':ct.slice(i,i+1200)).replace(/VIN\\s+\\w{11,17}/g,''),photos:[...new Set([...d.querySelectorAll('[id^=vpx-fsphoto_] a[href]')].map(a=>a.href))].slice(0,20)})}const res=await fetch('${SYNC_FN}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'bidimport',code:'${code || ""}',cars})});const j=await res.json().catch(()=>({}));alert(j.ok?'Updated \\u2713  '+j.saved+' won car(s) sent to the app.':'Not updated: '+(j.error||res.status))}catch(e){alert('Error: '+e.message)}})()`;
+    const bm = `javascript:(async()=>{try{if(!/progi\\.com\\/progipix\\/recycler\\/bid/.test(location.href)){alert('Open the Progi bid site and sign in first, then press this bookmark.');return}const B='/progipix/recycler/bid/',P=new DOMParser();const cf=await(await fetch('${SYNC_FN}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'bidcfg',code:'${code || ""}'})})).json().catch(()=>({}));const NM=cf.months||3;const L=P.parseFromString(await(await fetch(B+'?action=vehachetes&navl1=opt_myveh&navl2=opt_won&sortorder=DESC&nbr_months='+NM)).text(),'text/html');const rows=[...L.querySelectorAll('tr[id^=detail_container_]')];if(!rows.length){alert('No won vehicles found - are you signed in to the bid site?');return}const cars=[];for(const r of rows){const pix=r.id.replace('detail_container_','');const ch=[...r.querySelectorAll('.chip')];if(!ch.some(c=>c.textContent.trim()==='Won'&&!c.classList.contains('hide')))continue;const kp=ch.some(c=>/keeper/i.test(c.textContent)&&!c.classList.contains('hide'));const t=r.textContent.replace(/\\s+/g,' ');const ttl=([...r.querySelectorAll('a')].find(a=>/ajaxShowBidBox/.test(a.getAttribute('href')||''))||{}).textContent||'';const d=P.parseFromString(await(await fetch(B,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'action=fiche&nopp='+pix})).text(),'text/html');const ct=(d.querySelector('#content')||d.body).textContent.replace(/\\s+/g,' ');const i=ct.indexOf('Transmission ');cars.push({pix,title:ttl.trim(),keeper:kp,file:(t.match(/ProgiPix:\\s*([A-Z0-9]{2}-[A-Z0-9]+)/)||[])[1]||'',loc:(t.match(/Location\\s+(.+?,\\s*[A-Z]{2})\\b/)||[])[1]||'',ends:(t.match(/Ends on:\\s*(.+?)\\s+(Quick bid|Bid:)/)||[])[1]||'',spec:(i<0?'':ct.slice(i,i+1200)).replace(/VIN\\s+\\w{11,17}/g,''),photos:[...new Set([...d.querySelectorAll('[id^=vpx-fsphoto_] a[href]')].map(a=>a.href))].slice(0,20)})}const res=await fetch('${SYNC_FN}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'bidimport',code:'${code || ""}',cars})});const j=await res.json().catch(()=>({}));alert(j.ok?'Updated \\u2713  '+j.saved+' won car(s) sent to the app.':'Not updated: '+(j.error||res.status))}catch(e){alert('Error: '+e.message)}})()`;
     msg(`<section class="card stack"><div class="note warnbox">${esc(why)}</div>
       <h3>Update the won list from the Progi bid site</h3>
       <ol class="steps">
@@ -1932,7 +1932,8 @@ async function renderArrivals() {
   const load = async () => {
     const { data, error } = await sb.from("won_cars").select("*").order("won_on", { ascending: false, nullsFirst: false }).limit(300);
     if (error) { $("#arrList").innerHTML = `<div class="empty">Couldn't load: ${esc(error.message)}</div>`; return; }
-    rows = data || []; draw();
+    const mm = +(localStorage.getItem("mp-bidmonths") || 3), since = new Date(Date.now() - mm * 30.44 * 864e5).toISOString().slice(0, 10);
+    rows = (data || []).filter((w) => !w.won_on || w.won_on >= since); draw();
   };
   $("#arrSync").onclick = async () => {
     const b = $("#arrSync"); b.disabled = true; b.textContent = "Updating…";
@@ -1940,6 +1941,11 @@ async function renderArrivals() {
     b.disabled = false; b.textContent = "🔄 Update from Progi bids";
   };
   $("#arrRefresh").onclick = load;
+  $("#arrMonths").onchange = async (e) => {
+    try { localStorage.setItem("mp-bidmonths", e.target.value); } catch {}
+    load();
+    try { await arrivalsCall({ action: "bidmonths", months: +e.target.value }); toast("Saved — press ⭐ Update Won cars on the bid site to load this period", "ok"); } catch (er) { toast(er.message, "err"); }
+  };
   await load();
 }
 async function renderDrop() {
