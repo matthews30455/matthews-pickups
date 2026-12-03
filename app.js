@@ -3,7 +3,7 @@ import { outbox } from "./queue.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.47.0";
+const VERSION = "1.47.1";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -3283,7 +3283,7 @@ function wcEditor(orig, reload) {
     return `<label class="field"><span>${label} ${badge}</span>${input}</label>`;
   };
   const photoHtml = () => photos.length ? photos.map((u, i) => `
-      <div class="wcph${i === 0 ? " main" : ""}" draggable="true" data-p="${i}">
+      <div class="wcph${i === 0 ? " wcfirst" : ""}" draggable="true" data-p="${i}">
         <img src="${esc(u)}" alt="">${i === 0 ? `<span class="wcmain">Main</span>` : ""}
         <div class="wcphbar"><button data-mv="${i}:-1" title="Move left">◀</button><button data-main="${i}" title="Make main">★</button><button data-mv="${i}:1" title="Move right">▶</button><button data-del="${i}" title="Delete">✕</button></div>
       </div>`).join("") : `<div class="muted small">No photos yet.</div>`;
