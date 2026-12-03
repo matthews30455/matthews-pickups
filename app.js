@@ -3,7 +3,7 @@ import { outbox } from "./queue.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.46.4";
+const VERSION = "1.47.0";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -1376,8 +1376,8 @@ window.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [
 window.addEventListener("drop", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); toast("Drop it on Vehicle Photos or Shop Invoice", "err"); } });
 
 // ─────────────────────────────────────────────────────────────── owner dashboard
-const DASH_TABS = [["board", "Progi"], ["drop", "Progi drop-off"], ["cheques", "Cheques"], ["arrivals", "Won cars"], ["all", "Reports"]];
-const OWNER_TABS = ["cheques", "arrivals"];
+const DASH_TABS = [["board", "Progi"], ["drop", "Progi drop-off"], ["cheques", "Cheques"], ["arrivals", "Won cars"], ["webcars", "Website cars"], ["all", "Reports"]];
+const OWNER_TABS = ["cheques", "arrivals", "webcars"];
 const STATUS_OPTS = {
   all: [["", "Status: all"], ["topick", "To pick up"], ["hold", "On hold in Progi"], ["progi", "Picked up (in Progi)"], ["notsub", "In app – not submitted"], ["queued", "Progi upload queue"], ["submitted", "Submitted to Progi"]],
   picked: [["notsub", "All not submitted"], ["pending", "Not queued yet"], ["queued", "In upload queue"]],
@@ -1599,6 +1599,7 @@ async function renderDash() {
   if (S.dashTab === "drop") return renderDrop();
   if (S.dashTab === "arrivals") return isOwner() ? renderArrivals() : (S.dashTab = "board", renderBoard());
   if (S.dashTab === "cheques") return isOwner() ? renderCheques() : (S.dashTab = "board", renderBoard());
+  if (S.dashTab === "webcars") return isOwner() ? renderWebCars() : (S.dashTab = "board", renderBoard());
   if (S.dashTab === "board" || !DASH_TABS.some(([v]) => v === S.dashTab)) { S.dashTab = "board"; return renderBoard(); }
   if (S.dashTab === "picked") {
     shell(`${dashTabsHtml()}<div id="pickedWrap"></div>`, { title: "Dashboard" });
@@ -3192,3 +3193,207 @@ document.addEventListener("click", (e) => {
   const all = [...grid.querySelectorAll(".ph img")].filter((x) => x.src);
   openViewer(all.map((x) => x.src), Math.max(0, all.indexOf(img)));
 });
+
+// ─────────────────────────────────────────────────────────────── Website cars (owner): edit public.website_cars, add manual cars, photos
+// Owner edits win over the Progi sync: every field the owner changes is flagged in manual_overrides and progi-sync never overwrites it.
+const WC_BUCKET = "website-car-photos";
+const WC_FIELDS = [
+  ["listing", "Shown as", "select"], ["sold", "Sold", "check"], ["price", "Price", "text"],
+  ["year", "Year", "int"], ["make", "Make", "text"], ["model", "Model", "text"], ["trim", "Trim", "text"], ["engine", "Engine", "text"],
+  ["odometer_km", "Odometer (km)", "int"], ["colour", "Colour", "text"], ["options", "Options (one per line)", "list"], ["sale_terms", "Sale terms", "area"],
+];
+const wcToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
+const wcSame = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+async function wcResize(file) {                      // max 1600 px, JPEG ~85 %
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("Could not read " + file.name)); i.src = url; });
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Could not resize " + file.name))), "image/jpeg", 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function wcUpload(stock, files) {
+  const urls = [];
+  for (const f of files) {
+    const blob = await wcResize(f);
+    const path = `${stock}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
+    const { error } = await sb.storage.from(WC_BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
+    if (error) throw new Error(error.message);
+    urls.push(sb.storage.from(WC_BUCKET).getPublicUrl(path).data.publicUrl);
+  }
+  return urls;
+}
+const wcOwnPath = (u) => { const m = String(u || "").match(new RegExp(`/object/public/${WC_BUCKET}/(.+)$`)); return m ? decodeURIComponent(m[1]) : null; };
+
+function renderWebCars() {
+  shell(`${dashTabsHtml()}
+    <div class="board">
+      <div class="syncbar"><div class="syncinfo">Cars on the parts website. <b>Rebuilders</b> = “Rebuilder”; <b>New arrivals</b> = every car. Your edits are kept — Progi updates never overwrite them.</div>
+        <button class="btn primary sm" id="wcAdd">＋ Add car</button><button class="btn ghost sm" id="wcRefresh">↻ Refresh</button></div>
+      <input class="wcsearch" id="wcQ" placeholder="Search stock, make, model…" autocomplete="off">
+      <div id="wcList" class="stack"><div class="muted">Loading…</div></div>
+    </div>`, { title: "Website cars" });
+  wireDashTabs();
+  let rows = [];
+  const draw = () => {
+    const q = ($("#wcQ").value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const list = rows.filter((r) => !q || [r.stock, r.year, r.make, r.model, r.trim].join("").toLowerCase().replace(/[^a-z0-9]/g, "").includes(q));
+    $("#wcList").innerHTML = list.length ? list.map((r, i) => `
+      <article class="card wcrow" data-i="${rows.indexOf(r)}">
+        <div class="wcthumb">${r.photos?.[0] ? `<img src="${esc(r.photos[0])}" alt="" loading="lazy">` : `<span class="muted small">no photo</span>`}</div>
+        <div class="wcinfo"><b>${esc([r.year, r.make, r.model].filter(Boolean).join(" "))}</b> <span class="muted small">${esc(r.trim || "")}</span><br>
+          <span class="mono small">${esc(r.stock)}</span> · <span class="small">${r.listing === "rebuilder" ? "Rebuilder" : "New arrival"}</span>${r.sold ? ` · <span class="schip st-bad">Sold</span>` : ""}${r.price ? ` · <b>${esc(r.price)}</b>` : ""}
+          ${r.source === "manual" ? ` · <span class="schip st-soft">Manual</span>` : ""}${Object.keys(r.manual_overrides || {}).length ? ` · <span class="schip st-warn">Edited</span>` : ""}
+          <div class="muted small">${(r.photos || []).length} photo(s) · ${(r.options || []).length} option(s) · arrived ${esc(r.arrived_on || "")}</div></div>
+      </article>`).join("") : `<div class="muted">No cars.</div>`;
+    $$("#wcList [data-i]").forEach((el) => (el.onclick = () => wcEditor(rows[+el.dataset.i], load)));
+  };
+  const load = async () => {
+    const { data, error } = await sb.from("website_cars").select("*").order("arrived_on", { ascending: false, nullsFirst: false });
+    if (error) { $("#wcList").innerHTML = `<div class="note warnbox">${esc(error.message)}</div>`; return; }
+    rows = data || []; draw();
+  };
+  $("#wcQ").oninput = draw; $("#wcRefresh").onclick = load;
+  $("#wcAdd").onclick = () => wcEditor(null, load);
+  load();
+}
+
+function wcEditor(orig, reload) {
+  const isNew = !orig;
+  const car = isNew
+    ? { stock: "MN-" + wcToday().slice(2).replace(/-/g, "") + "-" + Math.random().toString(36).slice(2, 5).toUpperCase(), source: "manual", listing: "for_parts", sold: false, photos: [], options: [], manual_overrides: {}, arrived_on: wcToday() }
+    : JSON.parse(JSON.stringify(orig));
+  const ov = { ...(car.manual_overrides || {}) };
+  const pd = car.progi_data || {};
+  let photos = [...(car.photos || [])];
+  const removed = [], resets = new Set();
+  const canReset = (k) => !isNew && car.source !== "manual" && pd && Object.prototype.hasOwnProperty.call(pd, k);
+  const fieldHtml = ([k, label, type]) => {
+    const v = car[k];
+    const badge = ov[k] ? `<span class="schip st-warn">Edited</span>${canReset(k) ? ` <button class="linkbtn" data-reset="${k}">Reset to Progi data</button>` : ""}` : "";
+    let input;
+    if (type === "select") input = `<select data-k="${k}"><option value="for_parts" ${v !== "rebuilder" ? "selected" : ""}>New arrival (for parts)</option><option value="rebuilder" ${v === "rebuilder" ? "selected" : ""}>Rebuilder</option></select>`;
+    else if (type === "check") input = `<label class="wccheck"><input type="checkbox" data-k="${k}" ${v ? "checked" : ""}> Sold</label>`;
+    else if (type === "list") input = `<textarea data-k="${k}" rows="6">${esc((v || []).join("\n"))}</textarea>`;
+    else if (type === "area") input = `<textarea data-k="${k}" rows="3" placeholder="e.g. As is, cash only, no warranty">${esc(v || "")}</textarea>`;
+    else input = `<input data-k="${k}" ${type === "int" ? 'inputmode="numeric"' : ""} value="${esc(v ?? "")}">`;
+    return `<label class="field"><span>${label} ${badge}</span>${input}</label>`;
+  };
+  const photoHtml = () => photos.length ? photos.map((u, i) => `
+      <div class="wcph${i === 0 ? " main" : ""}" draggable="true" data-p="${i}">
+        <img src="${esc(u)}" alt="">${i === 0 ? `<span class="wcmain">Main</span>` : ""}
+        <div class="wcphbar"><button data-mv="${i}:-1" title="Move left">◀</button><button data-main="${i}" title="Make main">★</button><button data-mv="${i}:1" title="Move right">▶</button><button data-del="${i}" title="Delete">✕</button></div>
+      </div>`).join("") : `<div class="muted small">No photos yet.</div>`;
+  msgBox(`<section class="card stack wced">
+      <div class="wchead"><h3>${isNew ? "Add a car" : esc([car.year, car.make, car.model].filter(Boolean).join(" ")) + ` <span class="mono small">${esc(car.stock)}</span>`}</h3>
+        <button class="btn ghost sm" id="wcClose">✕ Close</button></div>
+      ${isNew ? `<div class="wcvin"><label class="field"><span>VIN (only used to fill the details — not shown on the website)</span><input id="wcVin" maxlength="17" autocapitalize="characters" placeholder="17 characters"></label><button class="btn sm" id="wcDecode">Decode</button></div><div id="wcVinMsg" class="small"></div>` : ""}
+      ${!isNew && car.source !== "manual" ? `<div class="muted small">From Progi. Fields you change are marked <b>Edited</b> and kept when Progi updates the car.</div>` : ""}
+      <div class="wcgrid">${WC_FIELDS.map(fieldHtml).join("")}</div>
+      <div class="field"><span>Photos — first one is the main photo. Drag to reorder (or use ◀ ▶). ${ov.photos ? `<span class="schip st-warn">Edited</span>${canReset("photos") ? ` <button class="linkbtn" data-reset="photos">Reset to Progi data</button>` : ""}` : ""}</span>
+        <div class="wcphotos" id="wcPhotos">${photoHtml()}</div>
+        <label class="btn sm wcup">📷 Add photos<input type="file" id="wcFiles" accept="image/*" multiple hidden></label> <span id="wcUpMsg" class="small muted"></span></div>
+      <div class="wcfoot">${!isNew ? `<button class="btn danger sm" id="wcRemove">Remove from website</button>` : "<span></span>"}<button class="btn primary" id="wcSave">${isNew ? "Add to website" : "Save"}</button></div>
+    </section>`);
+  const box = $("#wcPhotos");
+  const redrawPhotos = () => { box.innerHTML = photoHtml(); wirePhotos(); };
+  const markPhotos = () => { if (!isNew && car.source !== "manual") ov.photos = true; };
+  function wirePhotos() {
+    $$("#wcPhotos [data-del]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const i = +b.dataset.del; removed.push(photos[i]); photos.splice(i, 1); markPhotos(); redrawPhotos(); }));
+    $$("#wcPhotos [data-main]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const i = +b.dataset.main; photos.unshift(...photos.splice(i, 1)); markPhotos(); redrawPhotos(); }));
+    $$("#wcPhotos [data-mv]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const [i, d] = b.dataset.mv.split(":").map(Number); const j = i + d; if (j < 0 || j >= photos.length) return; [photos[i], photos[j]] = [photos[j], photos[i]]; markPhotos(); redrawPhotos(); }));
+    let from = null;
+    $$("#wcPhotos [data-p]").forEach((el) => {
+      el.ondragstart = (e) => { from = +el.dataset.p; e.dataTransfer.effectAllowed = "move"; el.classList.add("drag"); };
+      el.ondragend = () => el.classList.remove("drag");
+      el.ondragover = (e) => { e.preventDefault(); el.classList.add("over"); };
+      el.ondragleave = () => el.classList.remove("over");
+      el.ondrop = (e) => { e.preventDefault(); const to = +el.dataset.p; if (from === null || from === to) return; photos.splice(to, 0, ...photos.splice(from, 1)); from = null; markPhotos(); redrawPhotos(); };
+    });
+  }
+  wirePhotos();
+  $("#wcClose").onclick = () => { msgBox(""); };
+  $("#wcFiles").onchange = async (e) => {
+    const files = [...e.target.files]; e.target.value = "";
+    if (!files.length) return;
+    $("#wcUpMsg").textContent = `Uploading ${files.length} photo(s)…`;
+    try { photos.push(...(await wcUpload(car.stock, files))); markPhotos(); redrawPhotos(); $("#wcUpMsg").textContent = "Uploaded ✓ — press Save to keep them."; }
+    catch (err) { $("#wcUpMsg").textContent = "Upload failed: " + err.message; }
+  };
+  $$(".wced [data-reset]").forEach((b) => (b.onclick = (e) => {
+    e.preventDefault(); const k = b.dataset.reset;
+    if (k === "photos") { photos = [...(pd.photos || [])]; delete ov.photos; redrawPhotos(); b.closest("span").innerHTML = ""; return; }
+    car[k] = pd[k]; delete ov[k]; resets.add(k);
+    const el = $(`.wced [data-k="${k}"]`); const f = WC_FIELDS.find((x) => x[0] === k);
+    if (el) el.closest(".field").outerHTML = fieldHtml(f);
+  }));
+  if (isNew) $("#wcDecode").onclick = async () => {
+    const vin = ($("#wcVin").value || "").trim().toUpperCase();
+    if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) { $("#wcVinMsg").textContent = "Enter the 17-character VIN."; return; }
+    $("#wcVinMsg").textContent = "Decoding…";
+    try {
+      const j = await fetch(`https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${vin}?format=json`).then((r) => r.json());
+      const d = j.Results?.[0] || {};
+      const cap = (s) => String(s || "").toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+      const eng = [d.DisplacementL ? Number(d.DisplacementL).toFixed(1) + "L" : "", d.EngineCylinders ? d.EngineCylinders + "-cyl" : "", /hybrid|electric/i.test(d.ElectrificationLevel || "") ? "Hybrid" : ""].filter(Boolean).join(" ");
+      const set = (k, v) => { if (!v) return; const el = $(`.wced [data-k="${k}"]`); if (el) el.value = v; };
+      set("year", d.ModelYear); set("make", cap(d.Make)); set("model", d.Model); set("trim", [d.Trim, d.Series].filter(Boolean).join(" ")); set("engine", eng);
+      $("#wcVinMsg").textContent = d.ModelYear ? `✓ ${d.ModelYear} ${cap(d.Make)} ${d.Model || ""}` : "Could not decode this VIN — fill the fields by hand.";
+    } catch { $("#wcVinMsg").textContent = "Decoder not reachable — fill the fields by hand."; }
+  };
+  const read = () => {
+    const out = {};
+    for (const [k, , type] of WC_FIELDS) {
+      const el = $(`.wced [data-k="${k}"]`); if (!el) continue;
+      if (type === "check") out[k] = el.checked;
+      else if (type === "int") { const n = parseInt(String(el.value).replace(/[^0-9]/g, ""), 10); out[k] = Number.isFinite(n) ? n : null; }
+      else if (type === "list") out[k] = el.value.split(/\n|,/).map((s) => s.trim()).filter(Boolean).slice(0, 30);
+      else out[k] = el.value.trim() || null;
+    }
+    if (out.options && !out.options.length) out.options = null;
+    return out;
+  };
+  $("#wcSave").onclick = async () => {
+    const btn = $("#wcSave"); btn.disabled = true;
+    try {
+      const v = read();
+      if (isNew) {
+        if (!v.make || !v.model) throw new Error("Make and model are needed.");
+        const row = { ...v, stock: car.stock, photos, source: "manual", arrived_on: wcToday(), manual_overrides: {}, updated_at: new Date().toISOString() };
+        const { error } = await sb.from("website_cars").insert(row);
+        if (error) throw new Error(error.message);
+      } else {
+        const patch = { updated_at: new Date().toISOString() };
+        for (const k of Object.keys(v)) {
+          if (wcSame(v[k], orig[k])) continue;
+          patch[k] = v[k];
+          if (car.source !== "manual" && !(resets.has(k) && wcSame(v[k], pd[k]))) ov[k] = true;   // a "Reset to Progi data" stays un-edited
+        }
+        if (!wcSame(photos, orig.photos || [])) patch.photos = photos;
+        patch.manual_overrides = ov;
+        const { error } = await sb.from("website_cars").update(patch).eq("stock", car.stock);
+        if (error) throw new Error(error.message);
+      }
+      const gone = removed.filter((u) => !photos.includes(u)).map(wcOwnPath).filter(Boolean);
+      if (gone.length) await sb.storage.from(WC_BUCKET).remove(gone);
+      toast(isNew ? "Car added to the website ✓" : "Saved ✓", "ok"); msgBox(""); reload();
+    } catch (e) { toast(e.message || String(e), "bad"); btn.disabled = false; }
+  };
+  if (!isNew) $("#wcRemove").onclick = async () => {
+    if (car.source !== "manual") { toast("Progi cars: untick “Show on website” in Won cars to remove them.", "warn"); return; }
+    const { error } = await sb.from("website_cars").delete().eq("stock", car.stock);
+    if (error) return toast(error.message, "bad");
+    const own = photos.concat(removed).map(wcOwnPath).filter(Boolean);
+    if (own.length) await sb.storage.from(WC_BUCKET).remove(own);
+    toast("Removed ✓", "ok"); msgBox(""); reload();
+  };
+  $(".wced").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function msgBox(html) {                                // editor shows above the list
+  let el = $("#wcEd");
+  if (!el) { el = document.createElement("div"); el.id = "wcEd"; const list = $("#wcList"); list.parentNode.insertBefore(el, $("#wcQ")); }
+  el.innerHTML = html;
+}
