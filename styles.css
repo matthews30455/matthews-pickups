@@ -516,7 +516,7 @@ body { background: var(--bg); }
 .wcgrid textarea,.wcgrid input,.wcgrid select,.wcvin input{width:100%;font-size:16px;box-sizing:border-box}
 .wcvin{display:flex;gap:8px;align-items:flex-end}.wcvin .field{flex:1}
 .wccheck{display:flex;gap:8px;align-items:center;font-weight:600;min-height:44px}
-.wcgrid .wccheck input{width:22px;height:22px;flex:none}
+.wcgrid .wccheck input{-webkit-appearance:checkbox;appearance:auto;width:22px;height:22px;min-height:0;padding:0;margin:0;border-radius:4px;flex:none}
 .wcphotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:6px 0}
 .wcph{position:relative;border-radius:8px;overflow:hidden;background:#eef1f4;aspect-ratio:4/3;border:2px solid transparent}
 .wcph.wcfirst{border-color:#2e7d32}.wcph.over{border-color:#f0a500}.wcph.drag{opacity:.4}
