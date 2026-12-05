@@ -3,7 +3,7 @@ import { outbox } from "./queue.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.47.2";
+const VERSION = "1.48.0";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -3201,6 +3201,7 @@ const WC_FIELDS = [
   ["listing", "Shown as", "select"], ["sold", "Sold", "check"], ["price", "Price", "text"],
   ["year", "Year", "int"], ["make", "Make", "text"], ["model", "Model", "text"], ["trim", "Trim", "text"], ["engine", "Engine", "text"],
   ["odometer_km", "Odometer (km)", "int"], ["colour", "Colour", "text"], ["options", "Options (one per line)", "list"], ["sale_terms", "Sale terms", "area"],
+  ["condition", "Condition", "cond"], ["damage", "Known damage", "dmg"], ["title_brand", "Title brand", "brand"],
 ];
 const wcToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
 const wcSame = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -3278,6 +3279,9 @@ function wcEditor(orig, reload) {
     if (type === "select") input = `<select data-k="${k}"><option value="for_parts" ${v !== "rebuilder" ? "selected" : ""}>New arrival (for parts)</option><option value="rebuilder" ${v === "rebuilder" ? "selected" : ""}>Rebuilder</option></select>`;
     else if (type === "check") input = `<label class="wccheck"><input type="checkbox" data-k="${k}" ${v ? "checked" : ""}> Sold</label>`;
     else if (type === "list") input = `<textarea data-k="${k}" rows="6">${esc((v || []).join("\n"))}</textarea>`;
+    else if (type === "cond") input = `<input data-k="${k}" list="wcCondList" value="${esc(v ?? "")}" placeholder="e.g. Runs and drives"><datalist id="wcCondList"><option value="Runs and drives"><option value="Starts, does not drive"><option value="Does not start"><option value="Unknown – not tested"></datalist>`;
+    else if (type === "dmg") input = `<textarea data-k="${k}" rows="2" placeholder="e.g. Front-end collision; airbags deployed">${esc(v || "")}</textarea>`;
+    else if (type === "brand") input = `<select data-k="${k}">${["", "Salvage", "Irreparable", "Rebuilt", "Clean"].map((o) => `<option value="${o}" ${(v || "") === o ? "selected" : ""}>${o || "Not known"}</option>`).join("")}</select>`;
     else if (type === "area") input = `<textarea data-k="${k}" rows="3" placeholder="e.g. As is, cash only, no warranty">${esc(v || "")}</textarea>`;
     else input = `<input data-k="${k}" ${type === "int" ? 'inputmode="numeric"' : ""} value="${esc(v ?? "")}">`;
     return `<label class="field"><span>${label} ${badge}</span>${input}</label>`;
