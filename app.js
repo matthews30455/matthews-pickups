@@ -1,9 +1,10 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, LOGIN_DOMAIN } from "./config.js";
 import { outbox } from "./queue.js";
+import { renderEbay } from "./ebay.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.48.0";
+const VERSION = "1.49.0";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -455,12 +456,13 @@ const NAV_ICON = (() => {
     yard: svg('<rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13.5" r="3.5"/><path d="M8 7l1.5-3h5L16 7"/>'),
     form: svg('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>'),
     drops: svg('<path d="M2 17V6h11v11"/><path d="M13 10h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M5 10h5M7.5 7.5 10 10l-2.5 2.5"/>'),
+    ebay: svg('<path d="M3 7h18l-1.5 12a2 2 0 0 1-2 1.8H6.5a2 2 0 0 1-2-1.8z"/><path d="M8 7a4 4 0 0 1 8 0"/><path d="M9 13h6"/>'),
     drivers: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5.5 5"/>'),
   };
 })();
 function shell(inner, { title = "", back = null } = {}) {
   const tabs = isOwner()
-    ? [["dash", "Dashboard"], ["jobs", "To pick up"], ["form", "New pickup"], ["drivers", "Drivers"]]
+    ? [["dash", "Dashboard"], ["jobs", "To pick up"], ["form", "New pickup"], ["ebay", "eBay"], ["drivers", "Drivers"]]
     : [["home", "Files"], ["jobs", "To pick up"], ["drops", "Drop-off"], ["form", "New pickup"]];
   $("#app").innerHTML = `
     <header class="top">
@@ -499,6 +501,7 @@ function go(view, arg) {
   if (view === "sheet") return renderSheet(arg);
   if (view === "drop") return renderDropForm(arg);
   if (view === "drops") return renderDrop();
+  if (view === "ebay") return isOwner() ? renderEbay({ sb, shell, $, $$, esc, toast }) : renderJobs();
 }
 
 // ─────────────────────────────────────────────────────────────── outbox sync
