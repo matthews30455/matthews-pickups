@@ -49,6 +49,12 @@ function list() {
   H.$("#ebReload").onclick = () => renderEbay(H);
 }
 
+// one line per value: label · value · small Copy button (empty values are skipped)
+const copyRows = (rows) => rows.filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "")
+  .map(([k, v]) => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid rgba(0,0,0,.06)">
+      <span class="muted small" style="min-width:96px">${k}</span><b style="flex:1;word-break:break-word">${H.esc(v)}</b>
+      <button type="button" class="btn" style="width:auto;flex:none;padding:4px 12px;min-height:0" data-copy="${H.esc(v)}">Copy</button></div>`).join("");
+
 function open(o) {
   E.sel = o; E.quote = null;
   if (o.shipped) return shipped(o, o.shipped);
@@ -70,15 +76,18 @@ function open(o) {
       </form>
       <div id="ebQ"></div>
     </section>
+    <section class="card stack">
+      <h3>1. Ship to (copy into Freightcom)</h3>
+      ${copyRows([["Name", o.shipTo.name], ["Address", o.shipTo.line1], ["Address 2", o.shipTo.line2], ["City", o.shipTo.city], ["State / Prov.", o.shipTo.region], ["ZIP / Postal", o.shipTo.postal], ["Country", o.shipTo.country], ["Phone", o.shipTo.phone], ["Residential", "Yes"]])}
+    </section>
     ${o.shipTo.country === "US" ? `
     <section class="card stack">
-      <h3>Customs info (copy into Freightcom)</h3>
-      ${[["Product", o.guess.product_name], ["HTS", o.guess.hts], ["Made in", o.guess.origin], ["Value (USD)", Number(o.price).toFixed(2)], ["Description", o.guess.description]]
-        .map(([k, v]) => `<div class="kv"><span>${k}</span><b>${H.esc(v)}</b> <button class="btn sm" data-copy="${H.esc(v)}">Copy</button></div>`).join("")}
+      <h3>2. Customs info (copy into Freightcom)</h3>
+      ${copyRows([["Product", o.guess.product_name], ["HTS", o.guess.hts], ["Made in", o.guess.origin], ["Value (USD)", Number(o.price).toFixed(2)], ["Description", o.guess.description]])}
       <p class="small muted">DDU (receiver pays) · Auto part ✓ · Reason: Commercially Sold Goods · attach HS-7 · pickup ${H.esc(E.pickup || "")}</p>
     </section>` : ""}
     <section class="card stack">
-      <h3>Made the label on the Freightcom website?</h3>
+      <h3>3. Made the label on the Freightcom website?</h3>
       <form id="ebMan" class="stack">
         <label class="field"><span>Tracking number</span><input name="tracking" autocapitalize="characters" autocorrect="off" spellcheck="false" required></label>
         <div class="row2">
