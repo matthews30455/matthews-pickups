@@ -69,8 +69,44 @@ function open(o) {
         <button class="btn primary" type="submit">Get rates</button>
       </form>
       <div id="ebQ"></div>
+    </section>
+    ${o.shipTo.country === "US" ? `
+    <section class="card stack">
+      <h3>Customs info (copy into Freightcom)</h3>
+      ${[["Product", o.guess.product_name], ["HTS", o.guess.hts], ["Made in", o.guess.origin], ["Value (USD)", Number(o.price).toFixed(2)], ["Description", o.guess.description]]
+        .map(([k, v]) => `<div class="kv"><span>${k}</span><b>${H.esc(v)}</b> <button class="btn sm" data-copy="${H.esc(v)}">Copy</button></div>`).join("")}
+      <p class="small muted">DDU (receiver pays) · Auto part ✓ · Reason: Commercially Sold Goods · attach HS-7 · pickup ${H.esc(E.pickup || "")}</p>
+    </section>` : ""}
+    <section class="card stack">
+      <h3>Made the label on the Freightcom website?</h3>
+      <form id="ebMan" class="stack">
+        <label class="field"><span>Tracking number</span><input name="tracking" autocapitalize="characters" autocorrect="off" spellcheck="false" required></label>
+        <div class="row2">
+          <label class="field"><span>Carrier</span><select name="carrier"><option value="">Auto (1Z = UPS, D… = Canpar)</option><option>UPS</option><option>Canpar</option><option>Purolator</option><option>FedEx</option><option>Canada Post</option><option>Loomis</option></select></label>
+          <label class="field"><span>Label cost $ (optional)</span><input name="total" inputmode="decimal"></label>
+        </div>
+        <button class="btn primary" type="submit">Add tracking to eBay</button>
+        <p class="err-text" id="ebManErr"></p>
+      </form>
     </section>`;
   H.$("#ebBack").onclick = list;
+  H.$$("[data-copy]").forEach((b) => (b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); H.toast("Copied", "ok"); } catch { H.toast("Copy failed — hold to select", "err"); }
+  }));
+  H.$("#ebMan").onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    const btn = e.target.querySelector("button"); btn.disabled = true; btn.textContent = "Sending to eBay…";
+    try {
+      const r = await call({ action: "manual", orderId: o.orderId, tracking: fd.tracking, carrier: fd.carrier, total: fd.total || null });
+      o.shipped = r.shipment;
+      H.toast("Tracking added to eBay ✓", "ok");
+      list();
+    } catch (err) {
+      H.$("#ebManErr").textContent = err.message;
+      btn.disabled = false; btn.textContent = "Add tracking to eBay";
+    }
+  };
   H.$("#ebBox").onsubmit = async (e) => {
     e.preventDefault();
     const box = Object.fromEntries(new FormData(e.target));
@@ -144,8 +180,8 @@ function shipped(o, s) {
       <div class="kv"><span>Tracking</span><b class="mono">${H.esc(s.tracking)}</b></div>
       <div class="kv"><span>Pickup</span><b>${H.esc(s.pickup_date || "")}${s.pickup_confirmation ? ` · #${H.esc(s.pickup_confirmation)}` : ""}</b></div>
       <div class="kv"><span>eBay</span><b>${s.ebay_tracking_ok ? "Tracking added ✓" : "Not added ✗ " + H.esc(s.ebay_error || "")}</b></div>
-      <button class="btn primary" id="ebLabel">Open label (PDF)</button>
-      ${s.country === "US" ? `<button class="btn" id="ebInv">Open customs invoice</button>` : ""}
+      ${s.freightcom_id ? `<button class="btn primary" id="ebLabel">Open label (PDF)</button>
+      ${s.country === "US" ? `<button class="btn" id="ebInv">Open customs invoice</button>` : ""}` : `<p class="small muted">Label made on the Freightcom website — print it from there.</p>`}
       ${s.ebay_tracking_ok ? "" : `<button class="btn" id="ebTr">Add tracking to eBay again</button>`}
     </section>`;
   H.$("#ebBack").onclick = () => renderEbay(H);
@@ -158,7 +194,7 @@ function shipped(o, s) {
       if (w) w.location = u; else location.href = u;
     } catch (e) { if (w) w.close(); H.toast(e.message, "err"); }
   };
-  H.$("#ebLabel").onclick = () => openDoc("label_url");
+  const lb = H.$("#ebLabel"); if (lb) lb.onclick = () => openDoc("label_url");
   const inv = H.$("#ebInv"); if (inv) inv.onclick = () => openDoc("customs_invoice_url");
   const tr = H.$("#ebTr");
   if (tr) tr.onclick = async () => {
