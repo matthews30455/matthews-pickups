@@ -387,7 +387,7 @@ Deno.serve(async (req) => {
         .filter((o: any) => o.orderPaymentStatus === "PAID" && (o.cancelStatus?.cancelState || "NONE_REQUESTED") === "NONE_REQUESTED")
         .map(slimOrder);
       const ids = orders.map((o: any) => o.orderId);
-      const { data: done } = ids.length ? await admin.from("ebay_shipments").select("order_id, tracking, carrier, label_url, ebay_tracking_ok").in("order_id", ids) : { data: [] };
+      const { data: done } = ids.length ? await admin.from("ebay_shipments").select("order_id, tracking, carrier, service, total_cents, pickup_date, pickup_confirmation, country, freightcom_id, label_url, ebay_tracking_ok, ebay_error").in("order_id", ids) : { data: [] };
       const m = Object.fromEntries((done || []).map((d: any) => [d.order_id, d]));
       return json({ orders: orders.map((o: any) => ({ ...o, shipped: m[o.orderId] || null })), pickup: pickupDate().iso });
     }
@@ -422,6 +422,28 @@ Deno.serve(async (req) => {
       const sh = g.shipment || g;
       const label = (sh.labels || []).find((l: any) => l.format === "pdf" && l.size === "letter") || (sh.labels || []).find((l: any) => l.format === "pdf");
       return json({ label_url: label?.url || null, customs_invoice_url: sh.customs_invoice_url || null });
+    }
+    if (b.action === "manual") {
+      // Label was made by hand on the Freightcom website: just push the tracking to eBay and remember it.
+      const tracking = String(b.tracking || "").replace(/\s+/g, "").toUpperCase();
+      if (tracking.length < 8) return json({ error: "Tracking number looks too short" }, 400);
+      const carrier = String(b.carrier || "").trim() ||
+        (/^1Z/.test(tracking) ? "UPS" : /^D\d{15,}$/.test(tracking) ? "Canpar" : "");
+      if (!carrier) return json({ error: "Pick the carrier" }, 400);
+      const code = (CARRIER_CODE.find(([re]) => re.test(carrier)) || [null, "Other"])[1];
+      const o = await getOrder(b.orderId);
+      await ebay(`/sell/fulfillment/v1/order/${encodeURIComponent(o.orderId)}/shipping_fulfillment`, {
+        method: "POST",
+        body: JSON.stringify({ lineItems: o.lineItems, shippedDate: new Date().toISOString(), shippingCarrierCode: code, trackingNumber: tracking }),
+      });
+      const row = {
+        order_id: o.orderId, title: o.title, sku: o.sku, buyer: o.shipTo.name, country: o.shipTo.country,
+        carrier, service: "manual (Freightcom website)", tracking,
+        total_cents: b.total ? Math.round(Number(b.total) * 100) : null,
+        ebay_tracking_ok: true, ebay_error: null,
+      };
+      await admin.from("ebay_shipments").upsert(row, { onConflict: "order_id" });
+      return json({ shipment: row });
     }
     if (b.action === "history") {
       const { data } = await admin.from("ebay_shipments").select("*").order("created_at", { ascending: false }).limit(50);
