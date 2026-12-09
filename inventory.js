@@ -5,7 +5,7 @@ let H; // helpers from app.js: { sb, shell, $, $$, esc, toast }
 const S = { stock: "", car: null, lot: "", batch: null, queue: [], running: 0, seq: 0 };
 const BUCKET = "inventory";
 const MAX_SIDE = 2400;
-const STOCK_RE = /^[A-L]\d{6}$/;
+const STOCK_RE = /^[A-Z]\d{5,7}$/;   // L261218, old ones like A20552
 const LOT_RE = /^[A-Z0-9]{2}-?[A-Z0-9]{4,6}$/;
 
 export function renderInventory(helpers) {
@@ -30,7 +30,7 @@ function askStock(msg = "") {
   H.$("#invFind").onsubmit = async (e) => {
     e.preventDefault();
     const q = new FormData(e.target).get("stock").toString().trim().toUpperCase().replace(/\s+/g, "");
-    if (!STOCK_RE.test(q) && !LOT_RE.test(q)) return askStock("Stock # looks wrong — letter A–L + 6 digits (L261218), or a Progi lot (MT-A6275).");
+    if (!STOCK_RE.test(q) && !LOT_RE.test(q)) return askStock("Stock # looks wrong — a letter + 5–7 digits (L261218, A20552), or a Progi lot (MT-A6275).");
     const btn = e.target.querySelector("button"); btn.disabled = true; btn.textContent = "Looking…";
     try {
       const { data, error } = await H.sb.rpc("inventory_car", { q });
