@@ -5,7 +5,7 @@ import { renderInventory } from "./inventory.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.51.1";
+const VERSION = "1.52.1";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -1860,6 +1860,8 @@ async function renderCheques() {
   await load();
 }
 // ─────────────────────────────────────────────────────────────── New arrivals (owner): cars won on Progi's bid site → matthewsautorecycling.com
+/** a Progi website car whose appraisal details (options / damage / title brand) were never read — needs the ⭐ bookmark run */
+const wcDetailsMissing = (r) => !!r && r.source !== "manual" && (!(r.options || []).length && !(r.manual_overrides || {}).options || !(r.progi_data || {}).details_checked);
 async function arrivalsCall(body) {
   const { data } = await sb.auth.getSession();
   const r = await fetch(SYNC_FN, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token }, body: JSON.stringify(body) });
@@ -1898,7 +1900,7 @@ async function renderArrivals() {
         <li>Come back here and press <b>↻ Refresh</b>. Do steps 2–3 again whenever you win new cars.</li>
       </ol><p class="muted small">Your password is never stored — your own signed-in browser reads the bid site and sends only the won cars.</p></section>`);
   };
-  let rows = [];
+  let rows = [], webBy = {};
   const draw = () => {
     if (!rows.length) { $("#arrList").innerHTML = `<div class="empty">No won vehicles yet — press 🔄 Update from Progi bids.</div>`; return; }
     $("#arrList").innerHTML = rows.map((w) => `<article class="fcard">
@@ -1908,7 +1910,20 @@ async function renderArrivals() {
       <label class="fline arrtick"><input type="checkbox" data-pix="${esc(w.pix_number)}" ${w.show ? "checked" : ""}> <b>Show on website</b></label>
       <div class="fline arrweb" data-web="${esc(w.pix_number)}"><select data-k="wl"><option value="for_parts" ${w.web_listing !== "rebuilder" ? "selected" : ""}>For parts</option><option value="rebuilder" ${w.web_listing === "rebuilder" ? "selected" : ""}>Rebuilder</option></select><span class="rb" ${w.web_listing === "rebuilder" ? "" : "hidden"}><label><input type="checkbox" data-k="ws" ${w.web_sold ? "checked" : ""}> Sold</label> <input data-k="wp" maxlength="60" placeholder="Price (e.g. Call for price)" value="${esc(w.web_price || "")}"></span></div>
       <div data-card="${esc(w.pix_number)}">${w.show && w.card ? arrivalCardHtml(w.card, w.publish_note === "live") : ""}</div>
+      ${(() => { const wr = webBy[w.file_number] || webBy[w.pix_number]; if (!w.show || !wcDetailsMissing(wr)) return ""; const why = wr.progi_data?.details_error?.reason;
+        return `<div class="note warnbox" data-miss="${esc(w.pix_number)}">⚠️ <b>Progi details missing — retry.</b> Options, damage and title brand were not read from the Progi appraisal yet.${why ? `<br><span class="small">Reason: ${esc(why)}</span>` : ""} <button class="btn sm" data-retry="${esc(w.pix_number)}">Retry</button></div>`; })()}
     </article>`).join("");
+    $$("#arrList [data-retry]").forEach((b) => (b.onclick = async () => {        // server reads the appraisal again; if the bid site isn't connected → ⭐ bookmark steps
+      b.disabled = true; b.textContent = "Reading the appraisal…";
+      try {
+        const j = await arrivalsCall({ action: "cardetails", pix: b.dataset.retry });
+        if (j.error) throw new Error(j.error);
+        toast("Progi details filled ✓", "ok"); await load();
+      } catch (e) {
+        await load();
+        connectHelp("Progi details still missing for " + b.dataset.retry + " (" + e.message + "). Open the Progi bid site, click the ⭐ Update Won cars bookmark there — it reads the appraisal for every car still missing details — then press ↻ Refresh here.");
+      }
+    }));
     $$("#arrList [data-web]").forEach((box) => {                 // For parts / Rebuilder (+ sold, price) → website_cars
       const pix = box.dataset.web, sel = box.querySelector("[data-k=wl]"), rb = box.querySelector(".rb"), ws = box.querySelector("[data-k=ws]"), wp = box.querySelector("[data-k=wp]");
       const save = async () => {
@@ -1932,6 +1947,7 @@ async function renderArrivals() {
         if (w) { w.show = show; w.card = j.card || null; w.publish_note = show ? (j.live ? "live" : "preview") : null; }
         box.innerHTML = show ? arrivalCardHtml(j.card, j.live) + (j.left_out?.length ? `<p class="muted small">Left out ${j.left_out.length} photo(s): ${esc(j.left_out.join(" · "))}</p>` : "") : "";
         toast(show ? (j.live ? "On the website ✓" : "Preview ready ✓") : "Removed from the website ✓", "ok");
+        if (show) { await load(); return; }
       } catch (e) { cb.checked = !show; box.innerHTML = `<div class="note warnbox">${esc(e.message)}</div>`; if (/not connected|expired/i.test(e.message)) connectHelp(e.message); }
       cb.disabled = false;
     }));
@@ -1940,7 +1956,10 @@ async function renderArrivals() {
     const { data, error } = await sb.from("won_cars").select("*").order("won_on", { ascending: false, nullsFirst: false }).limit(300);
     if (error) { $("#arrList").innerHTML = `<div class="empty">Couldn't load: ${esc(error.message)}</div>`; return; }
     const mm = +(localStorage.getItem("mp-bidmonths") || 3), since = new Date(Date.now() - mm * 30.44 * 864e5).toISOString().slice(0, 10);
-    rows = (data || []).filter((w) => !w.won_on || w.won_on >= since); draw();
+    rows = (data || []).filter((w) => !w.won_on || w.won_on >= since);
+    const { data: wc } = await sb.from("website_cars").select("stock, source, options, manual_overrides, progi_data");
+    webBy = Object.fromEntries((wc || []).map((r) => [r.stock, r]));
+    draw();
   };
   $("#arrSync").onclick = async () => {
     const b = $("#arrSync"); b.disabled = true; b.textContent = "Updating…";
@@ -3253,7 +3272,7 @@ function renderWebCars() {
         <div class="wcthumb">${r.photos?.[0] ? `<img src="${esc(r.photos[0])}" alt="" loading="lazy">` : `<span class="muted small">no photo</span>`}</div>
         <div class="wcinfo"><b>${esc([r.year, r.make, r.model].filter(Boolean).join(" "))}</b> <span class="muted small">${esc(r.trim || "")}</span><br>
           <span class="mono small">${esc(r.stock)}</span> · <span class="small">${r.listing === "rebuilder" ? "Rebuilder" : "New arrival"}</span>${r.sold ? ` · <span class="schip st-bad">Sold</span>` : ""}${r.price ? ` · <b>${esc(r.price)}</b>` : ""}
-          ${r.source === "manual" ? ` · <span class="schip st-soft">Manual</span>` : ""}${Object.keys(r.manual_overrides || {}).length ? ` · <span class="schip st-warn">Edited</span>` : ""}
+          ${r.source === "manual" ? ` · <span class="schip st-soft">Manual</span>` : ""}${Object.keys(r.manual_overrides || {}).length ? ` · <span class="schip st-warn">Edited</span>` : ""}${wcDetailsMissing(r) ? ` · <span class="schip st-bad">Progi details missing — run ⭐ Update Won cars</span>` : ""}
           <div class="muted small">${(r.photos || []).length} photo(s) · ${(r.options || []).length} option(s) · arrived ${esc(r.arrived_on || "")}</div></div>
       </article>`).join("") : `<div class="muted">No cars.</div>`;
     $$("#wcList [data-i]").forEach((el) => (el.onclick = () => wcEditor(rows[+el.dataset.i], load)));
