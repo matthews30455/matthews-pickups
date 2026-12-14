@@ -5,7 +5,7 @@ import { renderInventory } from "./inventory.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.52.1";
+const VERSION = "1.53.0";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -1860,7 +1860,7 @@ async function renderCheques() {
   await load();
 }
 // ─────────────────────────────────────────────────────────────── New arrivals (owner): cars won on Progi's bid site → matthewsautorecycling.com
-/** a Progi website car whose appraisal details (options / damage / title brand) were never read — needs the ⭐ bookmark run */
+/** a Progi website car whose appraisal details (options / damage / title brand) were never read — the server retries every 3 h; Retry in Won cars */
 const wcDetailsMissing = (r) => !!r && r.source !== "manual" && (!(r.options || []).length && !(r.manual_overrides || {}).options || !(r.progi_data || {}).details_checked);
 async function arrivalsCall(body) {
   const { data } = await sb.auth.getSession();
@@ -1881,25 +1881,14 @@ function arrivalCardHtml(c, live) {
 async function renderArrivals() {
   shell(`${dashTabsHtml()}
     <div class="board">
-      <div class="syncbar"><div class="syncinfo">Cars you won on Progi's bid site — period <select id="arrMonths" class="arrmonths">${(() => { const m = +(localStorage.getItem("mp-bidmonths") || 3); return [3, 6, 12, 24].map((n) => `<option value="${n}" ${n === m ? "selected" : ""}>${n < 12 ? n + " months" : n === 12 ? "1 year" : n / 12 + " years"}</option>`).join(""); })()}</select>. Tick <b>Show on website</b> — the card fills itself.</div>
+      <div class="syncbar"><div class="syncinfo">Cars you won on Progi's bid site — period <select id="arrMonths" class="arrmonths">${(() => { const m = +(localStorage.getItem("mp-bidmonths") || 3); return [3, 6, 12, 24].map((n) => `<option value="${n}" ${n === m ? "selected" : ""}>${n < 12 ? n + " months" : n === 12 ? "1 year" : n / 12 + " years"}</option>`).join(""); })()}</select>. Tick <b>Show on website</b> — the card fills itself. The list updates by itself every 3 hours.</div>
         <button class="btn primary sm" id="arrSync">🔄 Update from Progi bids</button><button class="btn ghost sm" id="arrRefresh">↻ Refresh</button></div>
       <div id="arrMsg"></div>
       <div id="arrList" class="stack"><div class="muted">Loading…</div></div>
     </div>`, { title: "Won cars" });
   wireDashTabs();
   const msg = (html) => { $("#arrMsg").innerHTML = html; };
-  const connectHelp = async (why) => {
-    const { data: code } = await sb.rpc("progi_connect_code");
-    const bm = `javascript:(async()=>{try{if(!/progi\\.com\\/progipix\\/recycler\\/bid/.test(location.href)){alert('Open the Progi bid site and sign in first, then press this bookmark.');return}const C='${code || ""}',S='${SYNC_FN}';const r=await fetch(S,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'bidjs',code:C})});const j=await r.json().catch(()=>({}));if(!j.js){alert('Not updated: '+(j.error||r.status));return}const AF=Object.getPrototypeOf(async function(){}).constructor;await new AF('CODE','SYNC',j.js)(C,S)}catch(e){alert('Error: '+e.message)}})()`;
-    msg(`<section class="card stack"><div class="note warnbox">${esc(why)}</div>
-      <h3>Update the won list from the Progi bid site</h3>
-      <ol class="steps">
-        <li>On a <b>computer</b>, drag this button to Chrome's bookmarks bar:<br><a class="btn primary bmk" href="${esc(bm)}" onclick="alert('Drag me to the bookmarks bar, then open the Progi bid site and click me there.');return false;">⭐ Update Won cars</a><br><span class="muted small">(delete the old ⭐ Connect Bids bookmark — this one replaces it)</span></li>
-        <li>Open Progi → <b>Bids</b> (the bid site) and sign in as usual.</li>
-        <li>Click the <b>⭐ Update Won cars</b> bookmark. It reads your won vehicles (about 30 seconds) and says <b>“Updated ✓”</b>.</li>
-        <li>Come back here and press <b>↻ Refresh</b>. Do steps 2–3 again whenever you win new cars.</li>
-      </ol><p class="muted small">Your password is never stored — your own signed-in browser reads the bid site and sends only the won cars.</p></section>`);
-  };
+  const connectHelp = (why) => msg(`<div class="note warnbox">${esc(why)}</div>`);   // just the reason — the server signs in to the bid site by itself
   let rows = [], webBy = {};
   const draw = () => {
     if (!rows.length) { $("#arrList").innerHTML = `<div class="empty">No won vehicles yet — press 🔄 Update from Progi bids.</div>`; return; }
@@ -1913,7 +1902,7 @@ async function renderArrivals() {
       ${(() => { const wr = webBy[w.file_number] || webBy[w.pix_number]; if (!w.show || !wcDetailsMissing(wr)) return ""; const why = wr.progi_data?.details_error?.reason;
         return `<div class="note warnbox" data-miss="${esc(w.pix_number)}">⚠️ <b>Progi details missing — retry.</b> Options, damage and title brand were not read from the Progi appraisal yet.${why ? `<br><span class="small">Reason: ${esc(why)}</span>` : ""} <button class="btn sm" data-retry="${esc(w.pix_number)}">Retry</button></div>`; })()}
     </article>`).join("");
-    $$("#arrList [data-retry]").forEach((b) => (b.onclick = async () => {        // server reads the appraisal again; if the bid site isn't connected → ⭐ bookmark steps
+    $$("#arrList [data-retry]").forEach((b) => (b.onclick = async () => {        // server reads the appraisal again; on failure show the reason
       b.disabled = true; b.textContent = "Reading the appraisal…";
       try {
         const j = await arrivalsCall({ action: "cardetails", pix: b.dataset.retry });
@@ -1921,7 +1910,7 @@ async function renderArrivals() {
         toast("Progi details filled ✓", "ok"); await load();
       } catch (e) {
         await load();
-        connectHelp("Progi details still missing for " + b.dataset.retry + " (" + e.message + "). Open the Progi bid site, click the ⭐ Update Won cars bookmark there — it reads the appraisal for every car still missing details — then press ↻ Refresh here.");
+        connectHelp("Progi details still missing for " + b.dataset.retry + " — " + e.message + ". The server also tries again by itself every 3 hours.");
       }
     }));
     $$("#arrList [data-web]").forEach((box) => {                 // For parts / Rebuilder (+ sold, price) → website_cars
@@ -1963,14 +1952,15 @@ async function renderArrivals() {
   };
   $("#arrSync").onclick = async () => {
     const b = $("#arrSync"); b.disabled = true; b.textContent = "Updating…";
-    await connectHelp("The list comes from the Progi bid site through the ⭐ Update Won cars bookmark (steps below).");
+    try { const j = await arrivalsCall({ action: "wonsync" }); msg(""); toast(`Updated ✓ ${j.found} won car(s)`, "ok"); await load(); }
+    catch (e) { connectHelp("Not updated: " + e.message); }
     b.disabled = false; b.textContent = "🔄 Update from Progi bids";
   };
   $("#arrRefresh").onclick = load;
   $("#arrMonths").onchange = async (e) => {
     try { localStorage.setItem("mp-bidmonths", e.target.value); } catch {}
     load();
-    try { await arrivalsCall({ action: "bidmonths", months: +e.target.value }); toast("Saved — press ⭐ Update Won cars on the bid site to load this period", "ok"); } catch (er) { toast(er.message, "err"); }
+    try { await arrivalsCall({ action: "bidmonths", months: +e.target.value }); toast("Saved ✓ — press 🔄 Update from Progi bids to load this period now", "ok"); } catch (er) { toast(er.message, "err"); }
   };
   await load();
 }
@@ -3272,7 +3262,7 @@ function renderWebCars() {
         <div class="wcthumb">${r.photos?.[0] ? `<img src="${esc(r.photos[0])}" alt="" loading="lazy">` : `<span class="muted small">no photo</span>`}</div>
         <div class="wcinfo"><b>${esc([r.year, r.make, r.model].filter(Boolean).join(" "))}</b> <span class="muted small">${esc(r.trim || "")}</span><br>
           <span class="mono small">${esc(r.stock)}</span> · <span class="small">${r.listing === "rebuilder" ? "Rebuilder" : "New arrival"}</span>${r.sold ? ` · <span class="schip st-bad">Sold</span>` : ""}${r.price ? ` · <b>${esc(r.price)}</b>` : ""}
-          ${r.source === "manual" ? ` · <span class="schip st-soft">Manual</span>` : ""}${Object.keys(r.manual_overrides || {}).length ? ` · <span class="schip st-warn">Edited</span>` : ""}${wcDetailsMissing(r) ? ` · <span class="schip st-bad">Progi details missing — run ⭐ Update Won cars</span>` : ""}
+          ${r.source === "manual" ? ` · <span class="schip st-soft">Manual</span>` : ""}${Object.keys(r.manual_overrides || {}).length ? ` · <span class="schip st-warn">Edited</span>` : ""}${wcDetailsMissing(r) ? ` · <span class="schip st-bad">Progi details missing — Retry in Won cars</span>` : ""}
           <div class="muted small">${(r.photos || []).length} photo(s) · ${(r.options || []).length} option(s) · arrived ${esc(r.arrived_on || "")}</div></div>
       </article>`).join("") : `<div class="muted">No cars.</div>`;
     $$("#wcList [data-i]").forEach((el) => (el.onclick = () => wcEditor(rows[+el.dataset.i], load)));
