@@ -5,7 +5,7 @@ import { renderInventory } from "./inventory.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.53.0";
+const VERSION = "1.53.1";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -1942,7 +1942,7 @@ async function renderArrivals() {
     }));
   };
   const load = async () => {
-    const { data, error } = await sb.from("won_cars").select("*").order("won_on", { ascending: false, nullsFirst: false }).limit(300);
+    const { data, error } = await sb.from("won_cars").select("*").order("won_on", { ascending: false, nullsFirst: true }).limit(300);
     if (error) { $("#arrList").innerHTML = `<div class="empty">Couldn't load: ${esc(error.message)}</div>`; return; }
     const mm = +(localStorage.getItem("mp-bidmonths") || 3), since = new Date(Date.now() - mm * 30.44 * 864e5).toISOString().slice(0, 10);
     rows = (data || []).filter((w) => !w.won_on || w.won_on >= since);
