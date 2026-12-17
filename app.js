@@ -1,11 +1,11 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, LOGIN_DOMAIN } from "./config.js";
 import { outbox } from "./queue.js";
 import { renderEbay } from "./ebay.js";
-import { renderInventory } from "./inventory.js";
+import { renderInventory, resumeInventory } from "./inventory.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.53.1";
+const VERSION = "1.54.0";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -376,6 +376,7 @@ async function boot() {
   setTimeout(() => autoSyncJobs(), 4000);
   preloadPdf();
   go(isOwner() ? "dash" : "home");
+  resumeInventory({ sb, shell, $, $$, esc, toast });   // photos still waiting from a closed app
   if (isOwner()) window.MP = { importPicked, enrichPicked, syncFormDone, sb, signedUrl, version: VERSION, importJobs, refreshJobs }; // used when Claude fills Progi from this browser
   syncOutbox();
   if (navigator.onLine) refreshSuggestions();
