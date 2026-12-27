@@ -5,7 +5,7 @@ import { renderInventory, resumeInventory } from "./inventory.js";
 import { compressPhoto, scanInvoice, rotateCanvas, buildPdf, thumb, preloadPdf, loadImage, plainCanvas } from "./scan.js";
 
 // ─────────────────────────────────────────────────────────────── constants
-const VERSION = "1.54.0";
+const VERSION = "1.54.1";
 const TZ = "America/Toronto";
 const BUCKET = "pickups";
 const VEHICLE_TYPES = ["Car", "SUV", "Pickup", "Van", "Truck", "Motorcycle", "Other"];
@@ -1731,7 +1731,19 @@ function dropCard(d) {
   </article>`;
 }
 // ─────────────────────────────────────────────────────────────── Cheques (owner): pickups that need a cheque → QuickBooks cheque → PrintBoss
-const CHQ_BANK = "RBC [removed]";
+/** The shop's RBC chequing account that cheques are drawn on, by its QuickBooks Id. Its name is read from QuickBooks: this repo is public, never write the account number here. */
+const CHQ_ACCOUNT_ID = "191";
+let chqBankName = null;
+async function chqBank() {
+  if (chqBankName) return chqBankName;
+  const good = (n) => /^RBC \d+-\d+$/.test(n || "");
+  const since = torontoDay(new Date(Date.now() - 60 * 864e5));
+  const pays = (await qboSelect(`select * from BillPayment where TxnDate >= '${since}' maxresults 1000`)).BillPayment || [];
+  let name = pays.map((p) => p.CheckPayment?.BankAccountRef).find((r) => r && r.value === CHQ_ACCOUNT_ID && good(r.name))?.name;
+  if (!name) name = ((await qboSelect(`select * from Account where Id = '${CHQ_ACCOUNT_ID}'`)).Account || []).map((x) => x.Name).find(good);
+  if (!name) throw new Error("Could not read the RBC chequing account from QuickBooks. No cheque was made — tell Claude.");
+  return (chqBankName = name);
+}
 const torontoDay = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
 async function qboSelect(sel) {
   const { data } = await sb.auth.getSession();
@@ -1798,7 +1810,7 @@ async function renderCheques() {
       if (!confirm(`Cheque #${num}\n${payee}\n${money(amt)} (pickup ${date})\nFile ${c.file_number}\n\nCreate it in QuickBooks?`)) return;
       b.disabled = true; b.textContent = "Creating…";
       try {
-        const j = await arrivalsCall({ action: "shopbill", file_number: c.file_number, shop: payee, date: today, amount: Number(amt), pay_from: CHQ_BANK, print: true });
+        const j = await arrivalsCall({ action: "shopbill", file_number: c.file_number, shop: payee, date: today, amount: Number(amt), pay_from: await chqBank(), print: true });
         card.querySelector(".chqform").outerHTML = `<div class="fline syncres ok">✓ ${j.made ? "Cheque created" : "Already in QuickBooks"} · ${money(j.total)} to ${esc(j.vendor || payee)}</div>
           <div class="fline note small"><b>PrintBoss:</b> set the next cheque number to <b>${esc(num)}</b> → <b>Import</b> → <b>Generate</b> → <b>Print</b>. (Or tell Claude “print ${esc(num)}” and he does it and e-mails the PDF.)</div>`;
         toast("Cheque created ✓", "ok");
